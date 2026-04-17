@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+build/
+dist/
+.report/
+report/
+*.sqlite
+*.sqlite-journal
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

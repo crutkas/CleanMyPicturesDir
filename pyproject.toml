@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cleanmypics"
+version = "0.1.0"
+description = "Find exact duplicates, near-duplicates, burst groups, and screenshots in a large photo library."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "crutkas" }]
+dependencies = [
+  "Pillow>=10.0",
+  "ImageHash>=4.3",
+  "tqdm>=4.66",
+]
+
+[project.scripts]
+cleanmypics = "cleanmypics.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
