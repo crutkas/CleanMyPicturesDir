@@ -21,6 +21,7 @@ from .grouping import (
 from .hashing import fingerprint
 from .report import write_cleanup_script, write_html, write_json
 from .scanner import iter_files
+from . import embeddings as emb_mod
 
 
 def _fp_worker(args):
@@ -99,6 +100,47 @@ def cmd_scan(args: argparse.Namespace) -> int:
     current_paths = {str(p) for (p, _s, _m, _i) in candidates}
     rows = [r for r in cache.all_rows() if r["path"] in current_paths]
 
+    # ---- optional: CLIP embeddings for semantic near-duplicates ----
+    semantic_groups: list[list[dict]] = []
+    if args.embeddings:
+        if not emb_mod.available():
+            print(
+                "WARNING: --embeddings requested but optional deps not installed.\n"
+                "         Run: pip install 'cleanmypics[ml]'   (installs open_clip_torch + torch)\n"
+                "         Skipping semantic-similarity pass."
+            )
+        else:
+            print("Loading CLIP model (first run downloads weights, ~150MB)...")
+            embedder = emb_mod.CLIPEmbedder()
+            model_tag = embedder.model_tag
+            print(f"Using {model_tag} on {embedder.device}")
+
+            needing = [
+                r for r in rows
+                if r["is_image"] and (
+                    not r["embedding"] or r["embed_model"] != model_tag
+                )
+            ]
+            if needing:
+                with tqdm(total=len(needing), desc="embedding", unit="img") as bar:
+                    for i, r in enumerate(needing):
+                        vec = embedder.embed(Path(r["path"]))
+                        if vec is not None:
+                            cache.conn.execute(
+                                "UPDATE files SET embedding = ?, embed_model = ? WHERE path = ?",
+                                (emb_mod.vector_to_blob(vec), model_tag, r["path"]),
+                            )
+                        if (i + 1) % 200 == 0:
+                            cache.commit()
+                        bar.update(1)
+                cache.commit()
+                rows = [r for r in cache.all_rows() if r["path"] in current_paths]
+
+            print(f"Grouping by semantic similarity (threshold={args.semantic_threshold})...")
+            semantic_groups = emb_mod.group_by_embedding(
+                rows, similarity_threshold=args.semantic_threshold
+            )
+
     print("Grouping...")
     duplicates = group_exact_duplicates(rows)
     similar = group_similar(rows, threshold=args.similar_threshold)
@@ -112,11 +154,19 @@ def cmd_scan(args: argparse.Namespace) -> int:
     ]
     similar = [g for g in similar if len(g) > 1]
 
+    # Remove semantic groups that are already fully covered by an exact/phash group.
+    phash_group_sigs = {frozenset(r["path"] for r in g) for g in duplicates + similar}
+    semantic_groups = [
+        g for g in semantic_groups
+        if frozenset(r["path"] for r in g) not in phash_group_sigs
+    ]
+
     dup_bytes = sum(sum(r["size"] for r in g[1:]) for g in duplicates)
     stats = {
         "files scanned":    len(rows),
         "exact-dup groups": len(duplicates),
         "similar groups":   len(similar),
+        "semantic groups":  len(semantic_groups),
         "burst groups":     len(bursts),
         "screenshots":      len(screenshots),
         "reclaimable (exact dups)": f"{dup_bytes/1024/1024:.1f} MB",
@@ -125,26 +175,33 @@ def cmd_scan(args: argparse.Namespace) -> int:
     for k, v in stats.items():
         print(f"  {k}: {v}")
 
+    def _strip(r):
+        d = dict(r)
+        d.pop("embedding", None)  # blob not JSON-serializable
+        return d
+
     payload = {
         "version": __version__,
         "roots": [str(r) for r in roots],
         "stats": stats,
-        "duplicates": [[dict(r) for r in g] for g in duplicates],
-        "similar":    [[dict(r) for r in g] for g in similar],
-        "bursts":     [[dict(r) for r in g] for g in bursts],
-        "screenshots": [dict(r) for r in screenshots],
+        "duplicates": [[_strip(r) for r in g] for g in duplicates],
+        "similar":    [[_strip(r) for r in g] for g in similar],
+        "semantic":   [[_strip(r) for r in g] for g in semantic_groups],
+        "bursts":     [[_strip(r) for r in g] for g in bursts],
+        "screenshots": [_strip(r) for r in screenshots],
     }
     write_json(out_dir / "index.json", payload)
     write_html(
         out_dir / "index.html",
         roots=roots,
-        duplicates=[[dict(r) for r in g] for g in duplicates],
-        similar=[[dict(r) for r in g] for g in similar],
-        bursts=[[dict(r) for r in g] for g in bursts],
-        screenshots=[dict(r) for r in screenshots],
+        duplicates=[[_strip(r) for r in g] for g in duplicates],
+        similar=[[_strip(r) for r in g] for g in similar],
+        semantic=[[_strip(r) for r in g] for g in semantic_groups],
+        bursts=[[_strip(r) for r in g] for g in bursts],
+        screenshots=[_strip(r) for r in screenshots],
         stats=stats,
     )
-    write_cleanup_script(out_dir / "suggested-cleanup.ps1", [[dict(r) for r in g] for g in duplicates])
+    write_cleanup_script(out_dir / "suggested-cleanup.ps1", [[_strip(r) for r in g] for g in duplicates])
 
     print(f"\nReport written to: {out_dir / 'index.html'}")
     cache.close()
@@ -172,6 +229,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Also hash videos for exact-dup detection.")
     s.add_argument("--follow-symlinks", action="store_true", help="Follow symbolic links.")
     s.add_argument("--workers", type=int, default=None, help="Parallel hashing workers.")
+    s.add_argument("--embeddings", action="store_true",
+                   help="Also compute CLIP embeddings for semantic near-duplicate detection. "
+                        "Requires optional deps: pip install 'cleanmypics[ml]'.")
+    s.add_argument("--semantic-threshold", type=float, default=0.92,
+                   help="Cosine similarity threshold (0-1) for semantic grouping. Higher = stricter.")
     s.set_defaults(func=cmd_scan)
     return p
 

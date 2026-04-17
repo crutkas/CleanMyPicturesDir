@@ -52,7 +52,7 @@ def _render_item(item: dict, extra: str = "") -> str:
     )
 
 
-def write_html(path: Path, *, roots, duplicates, similar, bursts, screenshots, stats) -> None:
+def write_html(path: Path, *, roots, duplicates, similar, semantic, bursts, screenshots, stats) -> None:
     def section(title: str, anchor: str, groups_or_items, kind: str) -> str:
         body_parts: list[str] = []
         if not groups_or_items:
@@ -109,6 +109,7 @@ def write_html(path: Path, *, roots, duplicates, similar, bursts, screenshots, s
   <nav>
     <a href="#duplicates">Duplicates</a>
     <a href="#similar">Similar</a>
+    <a href="#semantic">Semantic</a>
     <a href="#bursts">Bursts</a>
     <a href="#screenshots">Screenshots</a>
   </nav>
@@ -117,6 +118,7 @@ def write_html(path: Path, *, roots, duplicates, similar, bursts, screenshots, s
 <main>
   {section("Exact duplicates (safe to keep one)", "duplicates", duplicates, "groups")}
   {section("Near-duplicates (review before deleting)", "similar", similar, "groups")}
+  {section("Semantic near-duplicates (CLIP — same subject/scene)", "semantic", semantic, "groups")}
   {section("Burst / same-moment groups", "bursts", bursts, "groups")}
   {section("Screenshots", "screenshots", screenshots, "flat")}
 </main>

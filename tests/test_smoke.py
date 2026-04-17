@@ -19,6 +19,7 @@ def _row(**kw):
     defaults = dict(
         path="", size=100000, mtime_ns=0, sha256="", phash=None, dhash=None,
         width=None, height=None, taken_ts=0, taken_src="mtime", camera="", is_image=1,
+        embedding=None, embed_model=None,
     )
     defaults.update(kw)
     return defaults
@@ -68,6 +69,28 @@ def test_screenshots():
     ]
     shots = find_screenshots(rows)
     assert len(shots) == 1 and "Screenshot" in shots[0]["path"]
+
+
+def test_semantic_grouping():
+    import numpy as np
+    from cleanmypics.embeddings import group_by_embedding, vector_to_blob
+
+    def unit(v):
+        v = np.array(v, dtype=np.float32)
+        return v / np.linalg.norm(v)
+
+    v1 = unit([1.0, 0.0, 0.0, 0.0])
+    v2 = unit([0.99, 0.05, 0.02, 0.0])  # very close to v1
+    v3 = unit([0.0, 1.0, 0.0, 0.0])     # orthogonal
+
+    rows = [
+        _row(path="a.jpg", embedding=vector_to_blob(v1)),
+        _row(path="b.jpg", embedding=vector_to_blob(v2)),
+        _row(path="c.jpg", embedding=vector_to_blob(v3)),
+    ]
+    groups = group_by_embedding(rows, similarity_threshold=0.95)
+    assert len(groups) == 1
+    assert {r["path"] for r in groups[0]} == {"a.jpg", "b.jpg"}
 
 
 def test_end_to_end_fingerprint():

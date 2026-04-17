@@ -19,12 +19,20 @@ CREATE TABLE IF NOT EXISTS files (
     taken_ts   INTEGER,
     taken_src  TEXT,
     camera     TEXT,
-    is_image   INTEGER NOT NULL
+    is_image   INTEGER NOT NULL,
+    embedding  BLOB,
+    embed_model TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_files_size   ON files(size);
 CREATE INDEX IF NOT EXISTS idx_files_sha    ON files(sha256);
 CREATE INDEX IF NOT EXISTS idx_files_taken  ON files(taken_ts);
 """
+
+# Lightweight migration for databases created by earlier versions.
+MIGRATIONS = [
+    "ALTER TABLE files ADD COLUMN embedding BLOB",
+    "ALTER TABLE files ADD COLUMN embed_model TEXT",
+]
 
 
 class Cache:
@@ -34,6 +42,11 @@ class Cache:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        for stmt in MIGRATIONS:
+            try:
+                self.conn.execute(stmt)
+            except sqlite3.OperationalError:
+                pass  # already applied
         self.conn.commit()
 
     def get(self, path: str) -> Optional[sqlite3.Row]:
